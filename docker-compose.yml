@@ -1,0 +1,99 @@
+version: '3.8'
+
+services:
+  # MySQL 数据库
+  emoa-mysql:
+    image: mysql:8.0
+    container_name: emoa-mysql
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: emoa123456
+      MYSQL_DATABASE: emoa
+      MYSQL_USER: emoa
+      MYSQL_PASSWORD: emoa123456
+    ports:
+      - "3306:3306"
+    volumes:
+      - mysql_data:/var/lib/mysql
+      - ./init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    command: --default-authentication-plugin=mysql_native_password --character-set-server=utf8mb4 --collation-server=utf8mb4_unicode_ci
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-u", "root", "-pemoa123456"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - emoa-network
+
+  # Redis 缓存
+  emoa-redis:
+    image: redis:7-alpine
+    container_name: emoa-redis
+    restart: unless-stopped
+    command: redis-server --requirepass emoa123456 --appendonly yes
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "-a", "emoa123456", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - emoa-network
+
+  # FastAPI 应用
+  emoa-api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: emoa-api
+    restart: unless-stopped
+    ports:
+      - "8001:8000"
+    environment:
+      # 数据库配置
+      MYSQL_HOST: emoa-mysql
+      MYSQL_PORT: 3306
+      MYSQL_USER: emoa
+      MYSQL_PASSWORD: emoa123456
+      MYSQL_DATABASE: emoa
+      # Redis 配置
+      REDIS_HOST: emoa-redis
+      REDIS_PORT: 6379
+      REDIS_PASSWORD: emoa123456
+      REDIS_DB: 0
+      # JWT 配置
+      JWT_SECRET_KEY: emoa-production-secret-key-change-this-in-production
+      JWT_ALGORITHM: HS256
+      JWT_ACCESS_TOKEN_EXPIRE_MINUTES: 1440
+      # LLM 配置（通过环境变量或 .env 设置）
+      LLM_API_KEY: ${LLM_API_KEY:-}
+      LLM_BASE_URL: ${LLM_BASE_URL:-https://api.openai.com/v1}
+      LLM_MODEL: ${LLM_MODEL:-gpt-4o-mini}
+      # 调试模式（生产环境设为 false）
+      DEBUG: "false"
+    depends_on:
+      emoa-mysql:
+        condition: service_healthy
+      emoa-redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
+    networks:
+      - emoa-network
+
+volumes:
+  mysql_data:
+    driver: local
+  redis_data:
+    driver: local
+
+networks:
+  emoa-network:
+    driver: bridge
